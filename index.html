@@ -13,7 +13,7 @@
     position: fixed; left: 0; right: 0; text-align: center; color: #f3d9e6;
     pointer-events: none; transition: opacity 1s; }
   #hint { bottom: 22%; letter-spacing: 4px; font-size: 14px; text-transform: uppercase; opacity: .7; }
-  #title { top: 14%; font-style: italic; font-size: 22px; opacity: 0; }
+  #title { top: 12%; font-style: italic; font-size: 22px; opacity: 0; }
   #final { top: 45%; font-style: italic; font-size: 24px; line-height: 1.4; opacity: 0; padding: 0 24px; }
 </style>
 </head>
@@ -39,46 +39,70 @@ function resize() {
   W = window.innerWidth; H = window.innerHeight;
   canvas.width = W * dpr; canvas.height = H * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (typeof setTargets === 'function') setTargets();
 }
-resize();
-window.addEventListener('resize', resize);
 
-// Точки троянди: поверхня з пелюстками за формулою
-const N = 5000;
+// ---- Форма троянди: пелюстки шарами, від центру до країв ----
+// Кожна пелюстка це вигнутий листок на сфері. Шарів багато, кожен ширший
+// і трохи розкритий, тож виходить об'ємна квітка з видимими краями.
+const N = 9000;
 const rosePts = [];
-for (let i = 0; i < N; i++) {
-  const t = Math.random();
-  const ang = Math.random() * Math.PI * 2 * 6;
-  const petal = Math.abs(Math.sin(ang / 2 * 1.0));
-  const r = (0.15 + 0.85 * t) * (0.75 + 0.25 * petal);
-  const a = ang + t * 9;
-  rosePts.push({
-    x: Math.cos(a) * r,
-    y: Math.sin(a) * r * 0.9 - (1 - t) * 0.15,
-    hue: 330 + t * 25,
-    light: 55 + t * 30
-  });
+const LAYERS = 5;
+const PETALS = [3, 4, 5, 6, 7];          // скільки пелюсток у кожному шарі
+function addPetal(layer, petalIdx, count) {
+  const k = layer / (LAYERS - 1);          // 0 = серцевина, 1 = зовнішній шар
+  const baseAng = (petalIdx / PETALS[layer]) * Math.PI * 2 + layer * 0.7;
+  const spread = (Math.PI * 2 / PETALS[layer]) * 0.62;   // ширина пелюстки
+  const radius = 0.18 + k * 0.82;                        // розмір шару
+  const open = 0.25 + k * 0.75;                          // наскільки розкритий
+  for (let i = 0; i < count; i++) {
+    const u = Math.random();               // 0 = основа пелюстки, 1 = кінчик
+    const v = (Math.random() - 0.5) * 2;   // -1..1 поперек пелюстки
+    const edge = Math.random() < 0.35;     // частина точок лягає на край
+    const vv = edge ? Math.sign(v) * (0.92 + Math.random() * 0.08) : v;
+    // ширина пелюстки: вузька знизу, широка посередині, закруглена нагорі
+    const w = Math.sin(Math.PI * Math.min(1, u * 0.92 + 0.08)) * 0.9 + 0.1;
+    const ang = baseAng + vv * spread * w * 0.5;
+    // висота: пелюстка піднімається і відгинається назовні
+    const r = radius * (0.35 + 0.65 * u) * (1 - 0.12 * vv * vv);
+    const z = Math.sin(u * Math.PI * 0.9) * (1 - open) * 0.9 - u * 0.1 * open;
+    const x = Math.cos(ang) * r;
+    const y = Math.sin(ang) * r * 0.55 - z * 0.85 + (1 - k) * 0.12;
+    rosePts.push({
+      x: x, y: y,
+      hue: 335 + k * 18 + Math.random() * 8,
+      light: 42 + u * 38 + (edge ? 14 : 0)
+    });
+  }
 }
+const per = Math.floor(N / LAYERS);
+for (let l = 0; l < LAYERS; l++) {
+  const pc = Math.floor(per / PETALS[l]);
+  for (let p = 0; p < PETALS[l]; p++) addPetal(l, p, pc);
+}
+while (rosePts.length < N) addPetal(LAYERS - 1, 0, 1);
+rosePts.length = N;
 
 const parts = [];
 for (let i = 0; i < N; i++) {
-  parts.push({
-    x: W / 2 + (Math.random() - .5) * W,
-    y: H / 2 + (Math.random() - .5) * H,
-    vx: 0, vy: 0, tx: 0, ty: 0
-  });
+  parts.push({ x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 });
 }
+resize();
+window.addEventListener('resize', resize);
+parts.forEach(p => {
+  p.x = Math.random() * W; p.y = Math.random() * H;
+});
 
 let state = 'wait';   // wait, hold, rose, burst, final
 let holdStart = 0, holdProgress = 0, tapTimes = [];
 
-function scale() { return Math.min(W, H) * 0.42; }
+function scale() { return Math.min(W, H) * 0.5; }
 
 function setTargets() {
   const s = scale();
   parts.forEach((p, i) => {
     p.tx = W / 2 + rosePts[i].x * s;
-    p.ty = H * 0.55 + rosePts[i].y * s;
+    p.ty = H * 0.52 + rosePts[i].y * s;
   });
 }
 setTargets();
@@ -162,8 +186,10 @@ function frame(now) {
       p.x += p.vx * dt; p.y += p.vy * dt;
     }
     const c = rosePts[i];
-    ctx.fillStyle = `hsla(${c.hue}, 80%, ${c.light}%, ${state === 'final' ? 0.25 : 0.9})`;
-    ctx.fillRect(p.x, p.y, 1.6, 1.6);
+    // у стані троянди трохи "дихає", щоб виглядала живою
+    const breathe = state === 'rose' ? Math.sin(now / 900 + i * 0.01) * 0.6 : 0;
+    ctx.fillStyle = `hsla(${c.hue}, 78%, ${c.light}%, ${state === 'final' ? 0.25 : 0.92})`;
+    ctx.fillRect(p.x + breathe, p.y + breathe, 1.5, 1.5);
   }
   requestAnimationFrame(frame);
 }
